@@ -14,8 +14,8 @@
 <meta name="apple-mobile-web-app-title" content="Sumatriptan">
 <meta name="description" content="A one-tap medication log. Press a big button to record that a dose was taken, see time since the last dose, doses in the last 24 hours and number of days with a dose this month, and a history list with delete and add-past-entry. Simple, calm, phone-friendly tracker in Danish.">
 <style>
-:root{--bg:#f6f5f2;--card:#fff;--ink:#1d1d1f;--mut:#6b6b70;--line:#e4e2dc;--acc:#2f6f5e;--accfg:#fff;--warn:#b4531a;--warnbg:#fbeee3}
-@media (prefers-color-scheme:dark){:root{--bg:#161715;--card:#202220;--ink:#f1f0ec;--mut:#9a9a94;--line:#31332f;--acc:#5fb59c;--accfg:#10201b;--warn:#f0a066;--warnbg:#33251a}}
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1d1d1f;--mut:#6b6b70;--line:#e4e2dc;--acc:#2f6f5e;--accfg:#fff;--warn:#b4531a;--warnbg:#fbeee3;--yel:#b88a00;--yelbg:#fdf4d6;--red:#c62828;--redbg:#fde7e7}
+@media (prefers-color-scheme:dark){:root{--bg:#161715;--card:#202220;--ink:#f1f0ec;--mut:#9a9a94;--line:#31332f;--acc:#5fb59c;--accfg:#10201b;--warn:#f0a066;--warnbg:#33251a;--yel:#f2c94c;--yelbg:#332b12;--red:#ff7a7a;--redbg:#3a1c1c}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -38,7 +38,14 @@ main{max-width:480px;margin:0 auto;padding:20px 16px 48px}
 .card .l{color:var(--mut);font-size:13px}
 .bar{height:8px;background:var(--line);border-radius:6px;margin-top:10px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--acc)}
-.bar.hot i{background:var(--warn)}
+.bar.yel i{background:var(--yel)}
+.bar.red i{background:var(--red)}
+.card.yel{background:var(--yelbg);border-color:var(--yel)}
+.card.yel .n{color:var(--yel)}
+.card.red{background:var(--redbg);border-color:var(--red)}
+.card.red .n{color:var(--red)}
+.note.yel{background:var(--yelbg);color:var(--yel)}
+.note.red{background:var(--redbg);color:var(--red)}
 .note{background:var(--warnbg);color:var(--warn);border-radius:12px;padding:10px 12px;font-size:14px;margin-bottom:12px}
 h2{font-size:15px;margin:22px 0 8px;color:var(--mut);font-weight:600}
 ul{list-style:none;margin:0;padding:0}
@@ -73,6 +80,8 @@ li small{color:var(--mut)}
   var app = document.getElementById('app');
   var artifact = null, downloads = true, pdfMsg = '', pendingDelete = null, saving = false;
   var THRESHOLD = 10;
+  // Farve efter antal dage med indtag: gul fra 7, rød over 9.
+  function level(n){return n>9?'red':(n>=7?'yel':'');}
 
   function two(n){return n<10?'0'+n:''+n}
   function dayKey(d){return d.getFullYear()+'-'+two(d.getMonth()+1)+'-'+two(d.getDate())}
@@ -161,23 +170,27 @@ li small{color:var(--mut)}
     var c1=el('div',{'class':'card'});
     c1.appendChild(el('div',{'class':'n'},String(s.in24)));
     c1.appendChild(el('div',{'class':'l'},'doser seneste 24 timer'));
-    var c2=el('div',{'class':'card'});
+    var lvM=level(s.monthDays), lv30=level(s.days30);
+    var c2=el('div',{'class':'card'+(lvM?' '+lvM:'')});
     c2.appendChild(el('div',{'class':'n'},String(s.monthDays)));
     c2.appendChild(el('div',{'class':'l'},'dage med indtag denne måned ('+s.monthDoses+' doser)'));
-    var bar=el('div',{'class':'bar'+(s.monthDays>=THRESHOLD-2?' hot':'')});
+    var bar=el('div',{'class':'bar'+(lvM?' '+lvM:'')});
     var fill=el('i'); fill.style.width=Math.min(100,s.monthDays/THRESHOLD*100)+'%';
     bar.appendChild(fill); c2.appendChild(bar);
     g.appendChild(c1); g.appendChild(c2);
     app.appendChild(g);
 
-    var c3=el('div',{'class':'card'});
+    var c3=el('div',{'class':'card'+(lv30?' '+lv30:'')});
     c3.style.marginBottom='12px';
     c3.appendChild(el('div',{'class':'n'},String(s.days30)));
     c3.appendChild(el('div',{'class':'l'},'dage med indtag de seneste 30 dage'));
     app.appendChild(c3);
 
-    if(s.monthDays>=THRESHOLD-2 || s.days30>=THRESHOLD-2){
-      app.appendChild(el('div',{'class':'note'},'Tæt på 10 dage om måneden med triptaner. Det er grænsen, hvor hyppig brug kan give medicinoverforbrugshovedpine – tag den med til din læge.'));
+    var worst=(lvM==='red'||lv30==='red')?'red':((lvM||lv30)?'yel':'');
+    if(worst==='red'){
+      app.appendChild(el('div',{'class':'note red'},'10 dage eller flere med triptaner. Det er grænsen, hvor hyppig brug kan give medicinoverforbrugshovedpine – tal med din læge.'));
+    } else if(worst==='yel'){
+      app.appendChild(el('div',{'class':'note yel'},'Tæt på 10 dage om måneden med triptaner. Det er grænsen, hvor hyppig brug kan give medicinoverforbrugshovedpine – tag den med til din læge.'));
     }
 
     app.appendChild(el('h2',null,'Historik'));
