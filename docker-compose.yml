@@ -26,6 +26,7 @@ x-casaos:
     - amd64
     - arm64
   main: sumatriptan-log
+  icon: https://raw.githubusercontent.com/jfurtz/Sumatriptan-log/main/public/icon-512.png
   category: Utilities
   index: /
   port_map: "8095"
