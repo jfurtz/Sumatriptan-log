@@ -1,0 +1,37 @@
+name: sumatriptan-log
+services:
+  sumatriptan-log:
+    image: ghcr.io/jfurtz/sumatriptan-log:latest
+    container_name: sumatriptan-log
+    restart: unless-stopped
+    ports:
+      - target: 3000
+        published: "8095"
+        protocol: tcp
+    volumes:
+      - type: bind
+        source: /DATA/AppData/sumatriptan-log/data
+        target: /data
+    x-casaos:
+      ports:
+        - container: "3000"
+          description:
+            en_us: Web UI
+      volumes:
+        - container: /data
+          description:
+            en_us: Log data (entries.json)
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: sumatriptan-log
+  category: Utilities
+  index: /
+  port_map: "8095"
+  title:
+    en_us: Sumatriptan-log
+  tagline:
+    en_us: Log over indtag af sumatriptan med PDF-eksport
+  description:
+    en_us: Lille log til at holde styr på, hvor tit du tager sumatriptan. Kan eksporteres som PDF.

@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sumatriptan-log</title>
+<meta name="description" content="A one-tap medication log. Press a big button to record that a dose was taken, see time since the last dose, doses in the last 24 hours and number of days with a dose this month, and a history list with delete and add-past-entry. Simple, calm, phone-friendly tracker in Danish.">
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1d1d1f;--mut:#6b6b70;--line:#e4e2dc;--acc:#2f6f5e;--accfg:#fff;--warn:#b4531a;--warnbg:#fbeee3}
+@media (prefers-color-scheme:dark){:root{--bg:#161715;--card:#202220;--ink:#f1f0ec;--mut:#9a9a94;--line:#31332f;--acc:#5fb59c;--accfg:#10201b;--warn:#f0a066;--warnbg:#33251a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+main{max-width:480px;margin:0 auto;padding:20px 16px 48px}
+</style>
+</head>
+<body>
+<main>
+<h1 style="font-size:20px;margin:4px 0 16px">Sumatriptan-log</h1>
+<div id="app"></div>
+</main>
+<style>
+.big{display:block;width:100%;border:0;border-radius:18px;background:var(--acc);color:var(--accfg);font:600 20px system-ui,sans-serif;padding:22px 16px;cursor:pointer}
+.big:active{transform:scale(.98)}
+.since{text-align:center;color:var(--mut);margin:12px 0 20px}
+.since b{color:var(--ink)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.card .n{font-size:28px;font-weight:650}
+.card .l{color:var(--mut);font-size:13px}
+.bar{height:8px;background:var(--line);border-radius:6px;margin-top:10px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--acc)}
+.bar.hot i{background:var(--warn)}
+.note{background:var(--warnbg);color:var(--warn);border-radius:12px;padding:10px 12px;font-size:14px;margin-bottom:12px}
+h2{font-size:15px;margin:22px 0 8px;color:var(--mut);font-weight:600}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:6px}
+li small{color:var(--mut)}
+.x{border:0;background:none;color:var(--mut);font-size:14px;cursor:pointer;padding:6px 8px;border-radius:8px}
+.x.sure{background:var(--warnbg);color:var(--warn)}
+.add{display:flex;gap:8px;margin-top:6px}
+.add input{flex:1;min-width:0;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.add button{font:inherit;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+.tiny{color:var(--mut);font-size:12px;margin-top:20px}
+.chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:10px}
+.cl{color:var(--mut);font-size:13px;width:38px}
+.chip{font:inherit;font-size:14px;padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+.chip.on{background:var(--acc);color:var(--accfg);border-color:var(--acc)}
+.radio{display:inline-flex;align-items:center;gap:4px;font-size:15px;padding:6px 10px 6px 4px;cursor:pointer}
+.radio input{width:20px;height:20px;accent-color:var(--acc);margin:0}
+.pdfbtn{display:block;width:100%;font:600 16px system-ui,sans-serif;padding:14px;border-radius:12px;border:1px solid var(--acc);background:var(--card);color:var(--acc);cursor:pointer}
+.pdfbtn:disabled{opacity:.4;cursor:default}
+.noteinp{width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);margin-bottom:12px}
+</style>
+<script src="jspdf.umd.min.js"></script>
+<script>
+(function(){
+  var state = {entries:[]};
+  function norm(e){ return typeof e==='string' ? {t:e} : e; }
+  function byTime(a,b){ return a.t<b.t?1:a.t>b.t?-1:0; }
+  var entries = (state.entries||[]).map(norm).sort(byTime);
+  var SIDES = ['Højre','Venstre','Begge sider'];
+  var TYPES = ['Migræne','Migræne med aura','Spændingshovedpine','Andet'];
+  var sel = {side:null,type:null,note:''};
+  var app = document.getElementById('app');
+  var artifact = null, downloads = true, pdfMsg = '', pendingDelete = null, saving = false;
+  var THRESHOLD = 10;
+
+  function two(n){return n<10?'0'+n:''+n}
+  function dayKey(d){return d.getFullYear()+'-'+two(d.getMonth()+1)+'-'+two(d.getDate())}
+  var fmtDay = new Intl.DateTimeFormat('da-DK',{weekday:'short',day:'numeric',month:'short'});
+  function hm(d){return two(d.getHours())+':'+two(d.getMinutes())}
+  function ago(ms){
+    var m=Math.floor(ms/60000);
+    if(m<1) return 'lige nu';
+    if(m<60) return m+' min';
+    var h=Math.floor(m/60); m=m%60;
+    if(h<24) return h+' t '+m+' min';
+    var d=Math.floor(h/24); h=h%24;
+    return d+' d '+h+' t';
+  }
+
+  function stats(){
+    var now=new Date(), nowMs=now.getTime();
+    var last = entries.length? new Date(entries[0].t) : null;
+    var in24 = entries.filter(function(e){return nowMs-new Date(e.t).getTime() < 864e5}).length;
+    var ym = now.getFullYear()+'-'+two(now.getMonth()+1);
+    var days = {}, doses = 0;
+    entries.forEach(function(e){var d=new Date(e.t); if(dayKey(d).slice(0,7)===ym){days[dayKey(d)]=1; doses++}});
+    var d30 = {};
+    entries.forEach(function(e){var t=new Date(e.t).getTime(); if(nowMs-t < 30*864e5) d30[dayKey(new Date(e.t))]=1});
+    return {last:last, in24:in24, monthDays:Object.keys(days).length, monthDoses:doses, days30:Object.keys(d30).length, nowMs:nowMs};
+  }
+
+  function el(tag, attrs, text){
+    var e=document.createElement(tag);
+    if(attrs) for(var k in attrs){ if(k==='class') e.className=attrs[k]; else e.setAttribute(k,attrs[k]); }
+    if(text!=null) e.textContent=text;
+    return e;
+  }
+
+  function render(){
+    var s=stats();
+    app.textContent='';
+
+    function chips(label, list, key){
+      var box=el('div',{'class':'chips'});
+      box.appendChild(el('span',{'class':'cl'},label));
+      list.forEach(function(v){
+        var b=el('button',{'class':'chip'+(sel[key]===v?' on':''),type:'button','aria-pressed':sel[key]===v?'true':'false'},v);
+        b.addEventListener('click',function(){ sel[key]=(sel[key]===v?null:v); render(); });
+        box.appendChild(b);
+      });
+      return box;
+    }
+    var sideBox=el('div',{'class':'chips',role:'radiogroup','aria-label':'Side'});
+    sideBox.appendChild(el('span',{'class':'cl'},'Side'));
+    SIDES.forEach(function(v){
+      var lab=el('label',{'class':'radio'});
+      var r=el('input',{type:'radio',name:'side',value:v});
+      r.checked=(sel.side===v);
+      r.addEventListener('change',function(){ sel.side=v; });
+      lab.appendChild(r);
+      lab.appendChild(document.createTextNode(' '+v));
+      sideBox.appendChild(lab);
+    });
+    app.appendChild(sideBox);
+    var note=el('input',{type:'text','class':'noteinp',placeholder:'Note (valgfri), fx kvalme, dosis…','aria-label':'Note'});
+    note.value=sel.note;
+    note.addEventListener('input',function(){sel.note=note.value});
+    app.appendChild(note);
+
+    var btn=el('button',{'class':'big',type:'button'},'Jeg tog en sumatriptan nu');
+    btn.addEventListener('click',function(){addEntry(new Date().toISOString(),{side:sel.side,type:sel.type,note:sel.note.trim()}); sel={side:null,type:null,note:''}; render();});
+    app.appendChild(btn);
+
+    var since=el('div',{'class':'since'});
+    since.id='since';
+    app.appendChild(since);
+    function tick(){
+      var t=stats();
+      since.textContent='';
+      if(!t.last){ since.textContent='Ingen registreringer endnu'; return; }
+      since.appendChild(document.createTextNode('Sidst: '));
+      since.appendChild(el('b',null,ago(t.nowMs-t.last.getTime())+(t.nowMs-t.last.getTime()<60000?'':' siden')));
+      since.appendChild(document.createTextNode(' ('+hm(t.last)+')'));
+    }
+    tick();
+    if(window.__tick) clearInterval(window.__tick);
+    window.__tick=setInterval(tick,30000);
+
+    var g=el('div',{'class':'grid'});
+    var c1=el('div',{'class':'card'});
+    c1.appendChild(el('div',{'class':'n'},String(s.in24)));
+    c1.appendChild(el('div',{'class':'l'},'doser seneste 24 timer'));
+    var c2=el('div',{'class':'card'});
+    c2.appendChild(el('div',{'class':'n'},String(s.monthDays)));
+    c2.appendChild(el('div',{'class':'l'},'dage med indtag denne måned ('+s.monthDoses+' doser)'));
+    var bar=el('div',{'class':'bar'+(s.monthDays>=THRESHOLD-2?' hot':'')});
+    var fill=el('i'); fill.style.width=Math.min(100,s.monthDays/THRESHOLD*100)+'%';
+    bar.appendChild(fill); c2.appendChild(bar);
+    g.appendChild(c1); g.appendChild(c2);
+    app.appendChild(g);
+
+    var c3=el('div',{'class':'card'});
+    c3.style.marginBottom='12px';
+    c3.appendChild(el('div',{'class':'n'},String(s.days30)));
+    c3.appendChild(el('div',{'class':'l'},'dage med indtag de seneste 30 dage'));
+    app.appendChild(c3);
+
+    if(s.monthDays>=THRESHOLD-2 || s.days30>=THRESHOLD-2){
+      app.appendChild(el('div',{'class':'note'},'Tæt på 10 dage om måneden med triptaner. Det er grænsen, hvor hyppig brug kan give medicinoverforbrugshovedpine – tag den med til din læge.'));
+    }
+
+    app.appendChild(el('h2',null,'Historik'));
+    var ul=el('ul');
+    if(!entries.length) ul.appendChild(el('li',null,'Tryk på knappen ovenfor, når du tager en tablet.'));
+    entries.slice(0,60).forEach(function(en){
+      var iso=en.t;
+      var d=new Date(iso);
+      var li=el('li');
+      var left=el('span');
+      left.appendChild(document.createTextNode(fmtDay.format(d)+' kl. '+hm(d)));
+      var meta=[en.side,en.type,en.note].filter(Boolean).join(' · ');
+      if(meta){ left.appendChild(document.createElement('br')); left.appendChild(el('small',null,meta)); }
+      var x=el('button',{'class':'x'+(pendingDelete===iso?' sure':''),type:'button'},pendingDelete===iso?'Slet?':'Fjern');
+      x.addEventListener('click',function(){
+        if(pendingDelete===iso){ pendingDelete=null; removeEntry(iso); }
+        else { pendingDelete=iso; render(); }
+      });
+      li.appendChild(left); li.appendChild(x); ul.appendChild(li);
+    });
+    app.appendChild(ul);
+
+    app.appendChild(el('h2',null,'Tilføj tidligere indtag'));
+    var add=el('div',{'class':'add'});
+    var inp=el('input',{type:'datetime-local',id:'past','aria-label':'Tidspunkt'});
+    var ab=el('button',{type:'button'},'Tilføj');
+    ab.addEventListener('click',function(){
+      if(!inp.value) return;
+      var d=new Date(inp.value);
+      if(isNaN(d.getTime())) return;
+      addEntry(d.toISOString(),{side:sel.side,type:sel.type,note:sel.note.trim()});
+      sel={side:null,type:null,note:''}; render();
+    });
+    add.appendChild(inp); add.appendChild(ab);
+    app.appendChild(add);
+
+    if(downloads){
+      var pb=el('button',{'class':'pdfbtn',type:'button'},'Eksportér som PDF');
+      if(!entries.length) pb.disabled=true;
+      pb.addEventListener('click',exportPdf);
+      app.appendChild(el('h2',null,'Eksport'));
+      app.appendChild(pb);
+      if(pdfMsg) app.appendChild(el('div',{'class':'tiny'},pdfMsg));
+    }
+
+    var foot=el('div',{'class':'tiny'},artifact===null ? '' : artifact ? 'Gemmes på serveren.' : 'Kan ikke nå serveren – ændringer er ikke gemt.');
+    app.appendChild(foot);
+  }
+
+  function addEntry(iso, meta){
+    var en={t:iso};
+    if(meta){ if(meta.side) en.side=meta.side; if(meta.type) en.type=meta.type; if(meta.note) en.note=meta.note; }
+    entries.push(en);
+    entries.sort(byTime);
+    persist();
+  }
+  function removeEntry(iso){
+    entries=entries.filter(function(e){return e.t!==iso});
+    persist();
+  }
+  var MONTHS=['januar','februar','marts','april','maj','juni','juli','august','september','oktober','november','december'];
+  var WD=['søn','man','tirs','ons','tors','fre','lør'];
+  function exportPdf(){
+    pdfMsg='';
+    if(!downloads){return}
+    if(!window.jspdf){pdfMsg='PDF-biblioteket kunne ikke indlæses. Prøv igen om lidt.'; render(); return}
+    var doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'});
+    var W=210,H=297,M=16,y=M;
+    var asc=entries.slice().sort(function(a,b){return a.t<b.t?-1:1});
+    var desc=asc.slice().reverse();
+    var now=new Date();
+    function ddmmyyyy(d){return two(d.getDate())+'.'+two(d.getMonth()+1)+'.'+d.getFullYear()}
+    function ensure(h){ if(y+h>H-M){ doc.addPage(); y=M; } }
+
+    doc.setFont('helvetica','bold'); doc.setFontSize(18);
+    doc.text('Sumatriptan – indtagslog',M,y); y+=8;
+    doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.setTextColor(100);
+    doc.text('Udskrevet '+ddmmyyyy(now)+' kl. '+hm(now),M,y); y+=8;
+    doc.setTextColor(0);
+
+    var allDays={}; asc.forEach(function(e){allDays[dayKey(new Date(e.t))]=1});
+    var d30={}; var n30=0;
+    asc.forEach(function(e){ if(now.getTime()-new Date(e.t).getTime()<30*864e5){ d30[dayKey(new Date(e.t))]=1; n30++; } });
+    doc.setFontSize(11);
+    var first=new Date(asc[0].t), lastD=new Date(asc[asc.length-1].t);
+    var lines=[
+      ['Periode',ddmmyyyy(first)+' – '+ddmmyyyy(lastD)],
+      ['Antal indtag i alt',String(asc.length)+' på '+Object.keys(allDays).length+' dage'],
+      ['Seneste 30 dage',n30+' indtag på '+Object.keys(d30).length+' dage']
+    ];
+    lines.forEach(function(l){
+      doc.setFont('helvetica','bold'); doc.text(l[0],M,y);
+      doc.setFont('helvetica','normal'); doc.text(l[1],M+50,y); y+=6;
+    });
+    y+=4;
+
+    var byMonth={}, order=[];
+    desc.forEach(function(e){
+      var d=new Date(e.t), k=d.getFullYear()+'-'+two(d.getMonth()+1);
+      if(!byMonth[k]){byMonth[k]=[]; order.push(k);}
+      byMonth[k].push(e);
+    });
+
+    function header(){
+      doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(100);
+      doc.text('Dato',M,y); doc.text('Tid',M+48,y); doc.text('Side',M+68,y); doc.text('Note',M+100,y);
+      doc.setTextColor(0); y+=2; doc.setDrawColor(200); doc.line(M,y,W-M,y); y+=5;
+    }
+
+    order.forEach(function(k){
+      var list=byMonth[k];
+      var dset={}; list.forEach(function(e){dset[dayKey(new Date(e.t))]=1});
+      ensure(30);
+      doc.setFont('helvetica','bold'); doc.setFontSize(13);
+      var yy=k.slice(0,4), mm=parseInt(k.slice(5),10)-1;
+      doc.text(MONTHS[mm].charAt(0).toUpperCase()+MONTHS[mm].slice(1)+' '+yy,M,y);
+      doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.setTextColor(100);
+      doc.text(list.length+' indtag på '+Object.keys(dset).length+' dage',W-M,y,{align:'right'});
+      doc.setTextColor(0); y+=6;
+      header();
+      doc.setFontSize(10.5);
+      list.forEach(function(e,i){
+        var d=new Date(e.t);
+        var noteLines=doc.splitTextToSize(e.note||'',W-M-(M+100));
+        var rh=Math.max(1,noteLines.length)*5+2;
+        if(y+rh>H-M){ doc.addPage(); y=M; header(); doc.setFontSize(10.5); }
+        if(i%2===0){ doc.setFillColor(245,245,242); doc.rect(M-2,y-4,W-2*M+4,rh,'F'); }
+        doc.setFont('helvetica','normal');
+        doc.text(WD[d.getDay()]+' '+ddmmyyyy(d),M,y);
+        doc.text(hm(d),M+48,y);
+        doc.text(e.side||'–',M+68,y);
+        if(noteLines.length) doc.text(noteLines,M+100,y);
+        y+=rh;
+      });
+      y+=6;
+    });
+
+    var pages=doc.getNumberOfPages();
+    for(var p=1;p<=pages;p++){
+      doc.setPage(p); doc.setFontSize(8); doc.setTextColor(140);
+      doc.text('Side '+p+' af '+pages,W-M,H-8,{align:'right'});
+    }
+    doc.save('sumatriptan-log-'+dayKey(now)+'.pdf');
+    pdfMsg='PDF oprettet.'; render();
+  }
+
+  async function persist(){
+    render();
+    try{
+      var r=await fetch('api/entries',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({entries:entries})});
+      artifact=r.ok;
+    }catch(e){ artifact=false; }
+    render();
+  }
+
+  render();
+  (async function(){
+    try{
+      var r=await fetch('api/entries',{cache:'no-store'});
+      var d=await r.json();
+      entries=(d.entries||[]).map(norm).sort(byTime);
+      artifact=true;
+    }catch(e){ artifact=false; }
+    render();
+  })();
+})();
+</script>
+</body>
+</html>
